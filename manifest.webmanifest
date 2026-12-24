@@ -1,0 +1,36 @@
+{
+  "name": "우리들의 디코방 보이스",
+  "short_name": "디코방보이스",
+  "description": "서버 없이 P2P로 연결되는 무료 게이밍 음성·텍스트 방 (Trystero + WebRTC)",
+  "lang": "ko-KR",
+  "dir": "ltr",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui", "browser"],
+  "orientation": "any",
+  "theme_color": "#1e1f22",
+  "background_color": "#1e1f22",
+  "categories": ["social", "games", "communication"],
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
