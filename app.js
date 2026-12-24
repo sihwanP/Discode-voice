@@ -567,6 +567,35 @@ function cleanupLocalAnalyser() {
 function setupPeerAudio(peer, stream) {
   cleanupPeerAudio(peer);
   peer.stream = stream;
+
+  // 1) 항상 <audio autoplay playsinline>을 DOM에 붙여 직접 재생한다.
+  //    (Chromium Bug #933677: WebRTC 원격 스트림을 AudioContext로만 연결하면 Chrome에서 무음이 됨!)
+  const audio = document.createElement('audio');
+  audio.autoplay = true;
+  audio.playsInline = true;
+  audio.setAttribute('playsinline', '');
+  audio.setAttribute('autoplay', '');
+  audio.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:0;height:0;opacity:0;pointer-events:none;';
+  audio.srcObject = stream;
+  audio.muted = S.deafened;
+  audio.volume = Math.min(1, Math.max(0, peer.volume / 100));
+  document.body.appendChild(audio);
+  peer.audioEl = audio;
+  audio.play().catch(() => {
+    // 자동재생 정책으로 막힌 경우 다음 사용자 터치/클릭 시 다시 재생
+    const retryPlay = () => {
+      if (peer.audioEl && peer.stream === stream) {
+        peer.audioEl.play().catch(() => {});
+      }
+      document.removeEventListener('pointerdown', retryPlay, true);
+      document.removeEventListener('keydown', retryPlay, true);
+    };
+    document.addEventListener('pointerdown', retryPlay, { capture: true, once: true });
+    document.addEventListener('keydown', retryPlay, { capture: true, once: true });
+  });
+
+  // 2) Web Audio는 발화 감지(AnalyserNode) + 100% 초과 볼륨 부스트에만 보조로 사용한다.
+  //    AudioContext가 suspended여도 <audio> 기본 0~100% 재생은 100% 정상 작동한다.
   const ctx = ensureAudioContext();
   if (ctx) {
     try {
@@ -575,23 +604,16 @@ function setupPeerAudio(peer, stream) {
       analyser.fftSize = 512;
       analyser.smoothingTimeConstant = 0.55;
       const gain = ctx.createGain();
-      gain.gain.value = S.deafened ? 0 : peer.volume / 100;
+      const extra = !S.deafened && peer.volume > 100 ? (peer.volume - 100) / 100 : 0;
+      gain.gain.value = extra;
       src.connect(analyser);
       analyser.connect(gain);
       gain.connect(ctx.destination);
       peer.nodes = { src, analyser, gain, buf: new Uint8Array(analyser.fftSize) };
-      return;
     } catch (e) {
-      console.warn('WebAudio remote setup failed → <audio> fallback', e);
+      console.warn('WebAudio remote analyser failed (<audio> continues playing)', e);
     }
   }
-  const audio = new Audio();
-  audio.autoplay = true;
-  audio.srcObject = stream;
-  audio.muted = S.deafened;
-  audio.volume = Math.min(1, Math.max(0, peer.volume / 100));
-  peer.audioEl = audio;
-  audio.play().catch(() => {});
 }
 
 function cleanupPeerAudio(peer) {
@@ -600,7 +622,11 @@ function cleanupPeerAudio(peer) {
     peer.nodes = null;
   }
   if (peer.audioEl) {
-    try { peer.audioEl.pause(); peer.audioEl.srcObject = null; } catch { /* ignore */ }
+    try {
+      peer.audioEl.pause();
+      peer.audioEl.srcObject = null;
+      if (peer.audioEl.parentNode) peer.audioEl.parentNode.removeChild(peer.audioEl);
+    } catch { /* ignore */ }
     peer.audioEl = null;
   }
   peer.stream = null;
@@ -608,14 +634,15 @@ function cleanupPeerAudio(peer) {
 }
 
 function applyPeerGain(peer) {
-  const vol = S.deafened ? 0 : peer.volume / 100;
-  if (peer.nodes && S.audioCtx) {
-    try { peer.nodes.gain.gain.setTargetAtTime(vol, S.audioCtx.currentTime, 0.02); }
-    catch { peer.nodes.gain.gain.value = vol; }
-  }
   if (peer.audioEl) {
     peer.audioEl.muted = S.deafened;
     peer.audioEl.volume = Math.min(1, Math.max(0, peer.volume / 100));
+    if (!S.deafened) peer.audioEl.play().catch(() => {});
+  }
+  const extra = !S.deafened && peer.volume > 100 ? (peer.volume - 100) / 100 : 0;
+  if (peer.nodes && S.audioCtx) {
+    try { peer.nodes.gain.gain.setTargetAtTime(extra, S.audioCtx.currentTime, 0.02); }
+    catch { peer.nodes.gain.gain.value = extra; }
   }
 }
 

@@ -4,7 +4,7 @@
  * - 페이지(navigation) : network-first (새 배포가 바로 보이도록), 오프라인일 때만 캐시
  * - 정적 파일         : cache-first + 백그라운드 갱신
  */
-const CACHE_NAME = 'dvp-voice-v1.0.0';
+const CACHE_NAME = 'dvp-voice-v1.0.1';
 const CORE_ASSETS = [
   './',
   './index.html',
