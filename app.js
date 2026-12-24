@@ -19,7 +19,7 @@ const PUBLIC_TURN_URLS = ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peer
 const PUBLIC_TURN_USER = 'peerjs';
 const PUBLIC_TURN_CRED = 'peerjsp';
 
-const STORAGE_KEYS = { profile: 'dvp.profile.v1', turn: 'dvp.turn.v1' };
+const STORAGE_KEYS = { profile: 'dvp.profile.v1', turn: 'dvp.turn.v1', activeRoom: 'dvp.activeRoom.v1' };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const VOICE_ON = 0.024;
@@ -240,6 +240,31 @@ function refreshJoinLabel() {
   $('btnJoinLabel').textContent = code.length >= 4 ? `‘${code}’ 방 만들기 / 입장하기` : '방 만들기 / 입장하기';
 }
 
+function saveActiveRoom(code, pwd) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.activeRoom, JSON.stringify({
+      code: normalizeCode(code),
+      pwd: (pwd || '').slice(0, 32),
+      joinedAt: Date.now(),
+    }));
+  } catch { /* ignore */ }
+}
+
+function loadActiveRoom() {
+  try {
+    const r = JSON.parse(localStorage.getItem(STORAGE_KEYS.activeRoom) || 'null');
+    if (r && typeof r.code === 'string') {
+      const code = normalizeCode(r.code);
+      if (code.length >= 4) return { code, pwd: String(r.pwd || '').slice(0, 32) };
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+function clearActiveRoom() {
+  try { localStorage.removeItem(STORAGE_KEYS.activeRoom); } catch { /* ignore */ }
+}
+
 function applyHashToLobby() {
   const { room, pwd } = parseHash();
   if (room.length >= 4) {
@@ -247,6 +272,12 @@ function applyHashToLobby() {
     if (pwd) $('pwdInput').value = pwd;
     $('inviteBanner').hidden = false;
     $('inviteCode').textContent = room;
+  } else {
+    const saved = loadActiveRoom();
+    if (saved) {
+      $('codeInput').value = saved.code;
+      if (saved.pwd) $('pwdInput').value = saved.pwd;
+    }
   }
   if (S.profile.name && !$('nameInput').value) $('nameInput').value = S.profile.name;
   refreshJoinLabel();
@@ -320,7 +351,7 @@ function showMicError(err) {
   $('modalMic').hidden = false;
 }
 
-async function enterRoom({ listenOnly = false } = {}) {
+async function enterRoom({ listenOnly = false, autoRejoin = false } = {}) {
   if (S.joining) return;
   setJoinBusy(true);
   let stream = null;
@@ -329,9 +360,15 @@ async function enterRoom({ listenOnly = false } = {}) {
       stream = await acquireMic();
     } catch (err) {
       console.warn('getUserMedia failed', err);
-      setJoinBusy(false);
-      showMicError(err);
-      return;
+      if (autoRejoin) {
+        // 자동 재입장 시 마이크 권한/제스처가 막히면 듣기 전용으로 먼저 방을 유지한다.
+        toast('이전 방으로 자동 재입장했어요! (마이크는 필요할 때 다시 눌러 주세요)');
+        stream = null;
+      } else {
+        setJoinBusy(false);
+        showMicError(err);
+        return;
+      }
     }
   }
   try {
@@ -388,6 +425,7 @@ async function startRoom(stream) {
 
   // UI 전환
   S.phase = 'joined';
+  saveActiveRoom(code, pwd);
   setJoinBusy(false);
   $('lobby').hidden = true;
   $('room').hidden = false;
@@ -1358,6 +1396,7 @@ async function leaveRoom(silent = false) {
   updateUnread();
   S.selfDom = null;
   S.phase = 'lobby';
+  clearActiveRoom();
   $('room').hidden = true;
   $('lobby').hidden = false;
   try { history.replaceState(null, '', location.pathname + location.search); } catch { /* ignore */ }
@@ -1802,6 +1841,23 @@ function init() {
   updateDock();
   window.__dvp = { version: APP_VERSION, state: publicState };
   document.documentElement.dataset.dvpReady = '1';
+
+  // 나가기 누르기 전까지는 앱을 다시 열거나 새로고침해도 방을 자동으로 유지한다.
+  const hash = parseHash();
+  const saved = loadActiveRoom();
+  if (saved && (!hash.room || hash.room === saved.code)) {
+    S.roomCode = saved.code;
+    S.roomPwd = hash.pwd || saved.pwd;
+    if (!S.profile.name) {
+      S.profile.name = '익명';
+      saveProfile();
+    }
+    setTimeout(() => {
+      if (S.phase === 'lobby' && !S.joining) {
+        enterRoom({ listenOnly: false, autoRejoin: true });
+      }
+    }, 120);
+  }
 }
 
 init();
